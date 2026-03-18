@@ -1,54 +1,65 @@
 package com.dom.watchselector
 
 import android.content.Context
+import android.content.Intent
+import android.content.SharedPreferences
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.ExperimentalLayoutApi
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.CalendarToday
-import androidx.compose.material.icons.filled.Checkroom
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Watch
-import androidx.compose.material3.AssistChip
+import androidx.compose.material.icons.outlined.AutoGraph
+import androidx.compose.material.icons.outlined.CollectionsBookmark
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Watch
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -58,476 +69,340 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.dom.watchselector.ui.theme.WatchSelectorTheme
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
+import java.util.UUID
+
+private const val PREFS_NAME = "watch_selector_prefs"
+private const val KEY_WATCHES = "watches_v2"
+private const val KEY_HISTORY = "history_v2"
+
+private val DAY_OPTIONS = listOf("Any", "Office Day", "WFH", "Weekend", "Social")
+private val MOOD_OPTIONS = listOf("Any", "Professional", "Productive", "Relaxed", "Reserved", "Making an Impact")
+private val formatter: DateTimeFormatter = DateTimeFormatter.ISO_LOCAL_DATE
+
+data class WatchItem(
+    val id: String,
+    val name: String,
+    val dayTags: List<String>,
+    val moodTags: List<String>,
+    val imageUri: String? = null,
+    val wearCount: Int = 0,
+    val lastWorn: String? = null
+)
+
+enum class Screen {
+    HOME,
+    COLLECTION
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         setContent {
             WatchSelectorTheme {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background
-                ) {
-                    WatchSelectorApp(applicationContext)
-                }
+                WatchSelectorApp(prefs)
             }
         }
     }
 }
 
-enum class DayType(val label: String) {
-    OFFICE("Office Day"),
-    WFH("WFH"),
-    WEEKEND("Weekend"),
-    SOCIAL("Social")
-}
-
-enum class Mood(val label: String) {
-    PROFESSIONAL("Professional"),
-    PRODUCTIVE("Productive"),
-    RELAXED("Relaxed"),
-    RESERVED("Reserved"),
-    IMPACT("Making an Impact")
-}
-
-data class WatchItem(
-    val name: String,
-    val category: String = "General",
-    val suitableDays: Set<DayType> = DayType.entries.toSet(),
-    val moods: Set<Mood> = Mood.entries.toSet()
-)
-
-data class Suggestion(val watch: WatchItem, val reason: String)
-
-private const val PREFS = "watch_selector_prefs"
-private const val KEY_WATCHES = "watches_json"
-private const val KEY_HISTORY = "history_json"
-
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun WatchSelectorApp(context: Context) {
-    val watches = remember { mutableStateListOf<WatchItem>() }
-    val wearHistory = remember { mutableStateListOf<String>() }
-    var selectedDay by remember { mutableStateOf<DayType?>(null) }
-    var selectedMood by remember { mutableStateOf<Mood?>(null) }
-    var suggestion by remember { mutableStateOf<Suggestion?>(null) }
+fun WatchSelectorApp(prefs: SharedPreferences) {
+    val context = LocalContext.current
+    val watches = remember { mutableStateListOf<WatchItem>().apply { addAll(loadWatches(prefs)) } }
+    val history = remember { mutableStateListOf<String>().apply { addAll(loadHistory(prefs)) } }
 
-    LaunchedEffect(Unit) {
-        watches.clear()
-        watches.addAll(WatchStorage.load(context))
-        wearHistory.clear()
-        wearHistory.addAll(WatchStorage.loadHistory(context))
-    }
+    var currentScreen by remember { mutableStateOf(Screen.HOME) }
+    var selectedDay by remember { mutableStateOf("Any") }
+    var selectedMood by remember { mutableStateOf("Any") }
+    var selectedWatchId by remember { mutableStateOf<String?>(null) }
+    var selectionReason by remember { mutableStateOf("Set the tone, then let the collection decide.") }
 
-    fun persistWatches() {
-        WatchStorage.save(context, watches.toList())
-    }
+    var editorName by remember { mutableStateOf("") }
+    val editorDays = remember { mutableStateListOf<String>() }
+    val editorMoods = remember { mutableStateListOf<String>() }
+    var editorImageUri by remember { mutableStateOf<String?>(null) }
+    var editingWatchId by remember { mutableStateOf<String?>(null) }
 
-    fun persistHistory() {
-        WatchStorage.saveHistory(context, wearHistory.toList())
-    }
-
-    fun randomise() {
-        val filteredPool = watches.filter { watch ->
-            val dayMatch = selectedDay == null || selectedDay in watch.suitableDays
-            val moodMatch = selectedMood == null || selectedMood in watch.moods
-            dayMatch && moodMatch
-        }
-
-        val recent = wearHistory.take(5).toSet()
-        val freshPool = filteredPool.filterNot { it.name in recent }
-        val finalPool = if (freshPool.isNotEmpty()) freshPool else filteredPool
-
-        suggestion = finalPool.randomOrNull()?.let { chosen ->
-            if (wearHistory.firstOrNull() != chosen.name) {
-                wearHistory.remove(chosen.name)
-                wearHistory.add(0, chosen.name)
-                while (wearHistory.size > 20) wearHistory.removeLast()
-                persistHistory()
+    val documentLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        uri?.let {
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    it,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: Exception) {
             }
-            Suggestion(chosen, buildReason(chosen, selectedDay, selectedMood, recent.contains(chosen.name)))
+            editorImageUri = it.toString()
         }
     }
 
-    Scaffold { innerPadding ->
-        Box(
+    LaunchedEffect(watches.toList(), history.toList()) {
+        saveWatches(prefs, watches)
+        saveHistory(prefs, history)
+    }
+
+    val selectedWatch = watches.firstOrNull { it.id == selectedWatchId }
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets.safeDrawing,
+        topBar = {
+            TopAppBar(
+                title = { Text("Watch Rotation") }
+            )
+        },
+        bottomBar = {
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                NavigationBarItem(
+                    selected = currentScreen == Screen.HOME,
+                    onClick = { currentScreen = Screen.HOME },
+                    icon = { Icon(Icons.Outlined.Home, contentDescription = null) },
+                    label = { Text("Home") }
+                )
+                NavigationBarItem(
+                    selected = currentScreen == Screen.COLLECTION,
+                    onClick = { currentScreen = Screen.COLLECTION },
+                    icon = { Icon(Icons.Outlined.CollectionsBookmark, contentDescription = null) },
+                    label = { Text("My Collection") }
+                )
+            }
+        }
+    ) { innerPadding ->
+        Surface(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color(0xFF090B0F),
-                            Color(0xFF131821),
-                            Color(0xFF090B0F)
-                        )
-                    )
-                )
-                .padding(innerPadding)
+                .padding(innerPadding),
+            color = MaterialTheme.colorScheme.background
         ) {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                item {
-                    HeaderCard(total = watches.size)
-                }
-
-                item {
-                    SuggestionCard(suggestion = suggestion, total = watches.size)
-                }
-
-                item {
-                    FilterSection(
-                        selectedDay = selectedDay,
-                        onDaySelect = { selectedDay = if (selectedDay == it) null else it },
-                        selectedMood = selectedMood,
-                        onMoodSelect = { selectedMood = if (selectedMood == it) null else it }
-                    )
-                }
-
-                item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(
-                            onClick = { randomise() },
-                            modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFFD0A94C),
-                                contentColor = Color(0xFF111317)
-                            )
-                        ) {
-                            Icon(Icons.Default.AutoAwesome, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text("Randomise")
+            when (currentScreen) {
+                Screen.HOME -> HomeScreen(
+                    watches = watches,
+                    history = history,
+                    selectedDay = selectedDay,
+                    selectedMood = selectedMood,
+                    selectedWatch = selectedWatch,
+                    selectionReason = selectionReason,
+                    onDaySelected = { selectedDay = it },
+                    onMoodSelected = { selectedMood = it },
+                    onRandomise = {
+                        val eligible = watches.filter { watch ->
+                            matchesDay(watch, selectedDay) && matchesMood(watch, selectedMood)
                         }
-                        TextButton(
-                            onClick = {
-                                selectedDay = null
-                                selectedMood = null
-                                suggestion = null
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Default.Close, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text("Clear")
-                        }
-                    }
-                }
-
-                item {
-                    HistoryCard(wearHistory = wearHistory.toList())
-                }
-
-                item {
-                    AddWatchSection(
-                        onAdd = { watch ->
-                            watches.add(0, watch)
-                            persistWatches()
-                        },
-                        onReset = {
-                            watches.clear()
-                            watches.addAll(defaultCollection())
-                            wearHistory.clear()
-                            persistWatches()
-                            persistHistory()
-                            suggestion = null
-                        }
-                    )
-                }
-
-                item {
-                    Text(
-                        "Your Collection",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Color.White,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-
-                if (watches.isEmpty()) {
-                    item { EmptyCollectionCard() }
-                } else {
-                    itemsIndexed(watches) { index, watch ->
-                        WatchRow(
-                            watch = watch,
-                            lastWornRank = wearHistory.indexOf(watch.name),
-                            onRemove = {
-                                watches.removeAt(index)
-                                wearHistory.remove(watch.name)
-                                persistWatches()
-                                persistHistory()
-                                if (suggestion?.watch == watch) suggestion = null
-                            }
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun HeaderCard(total: Int) {
-    ElevatedCard(
-        colors = CardDefaults.elevatedCardColors(containerColor = Color(0xFF161C24)),
-        shape = RoundedCornerShape(28.dp)
-    ) {
-        Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(50.dp)
-                        .background(
-                            brush = Brush.radialGradient(
-                                colors = listOf(Color(0xFFFFD87C), Color(0xFFB58A2C))
-                            ),
-                            shape = CircleShape
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Default.Watch, contentDescription = null, tint = Color(0xFF111317))
-                }
-                Spacer(Modifier.width(12.dp))
-                Column {
-                    Text(
-                        "Watch Selector",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        "A classy daily pick from your collection.",
-                        color = Color(0xFFB5C0CF),
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                }
-            }
-
-            Card(
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF0F1319))
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text("Loaded", color = Color(0xFFB5C0CF), style = MaterialTheme.typography.labelMedium)
-                        Text("$total watches", color = Color.White, fontWeight = FontWeight.Bold)
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.CalendarToday, contentDescription = null, tint = Color(0xFFD0A94C))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Ready for today", color = Color(0xFFD0D7E2))
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SuggestionCard(suggestion: Suggestion?, total: Int) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF202834)),
-        shape = RoundedCornerShape(28.dp)
-    ) {
-        Column(modifier = Modifier.padding(20.dp)) {
-            Text("Today’s Pick", color = Color(0xFFD0A94C), fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(12.dp))
-            if (suggestion == null) {
-                Text(
-                    if (total == 0) "Add a watch to get started." else "Tap randomise to choose what to wear.",
-                    color = Color.White,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
-            } else {
-                Text(
-                    suggestion.watch.name,
-                    color = Color.White,
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    suggestion.watch.category,
-                    color = Color(0xFFD6DEE9),
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    suggestion.reason,
-                    color = Color(0xFFB9C3D1),
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun FilterSection(
-    selectedDay: DayType?,
-    onDaySelect: (DayType) -> Unit,
-    selectedMood: Mood?,
-    onMoodSelect: (Mood) -> Unit
-) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF161C24)),
-        shape = RoundedCornerShape(28.dp)
-    ) {
-        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Day Type", color = Color.White, fontWeight = FontWeight.SemiBold)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                DayType.entries.forEach { day ->
-                    FilterChip(
-                        selected = selectedDay == day,
-                        onClick = { onDaySelect(day) },
-                        label = { Text(day.label) }
-                    )
-                }
-            }
-
-            HorizontalDivider(color = Color(0xFF2A3340))
-
-            Text("Mood", color = Color.White, fontWeight = FontWeight.SemiBold)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Mood.entries.forEach { mood ->
-                    FilterChip(
-                        selected = selectedMood == mood,
-                        onClick = { onMoodSelect(mood) },
-                        label = { Text(mood.label) }
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun HistoryCard(wearHistory: List<String>) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF161C24)),
-        shape = RoundedCornerShape(28.dp)
-    ) {
-        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.History, contentDescription = null, tint = Color(0xFFD0A94C))
-                Spacer(Modifier.width(8.dp))
-                Text("Recent Rotation", color = Color.White, fontWeight = FontWeight.SemiBold)
-            }
-            Text(
-                if (wearHistory.isEmpty()) "No wear history yet. First pick will start the rotation."
-                else wearHistory.take(5).joinToString("  •  "),
-                color = Color(0xFFB9C3D1),
-                style = MaterialTheme.typography.bodyMedium
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun AddWatchSection(onAdd: (WatchItem) -> Unit, onReset: () -> Unit) {
-    var name by remember { mutableStateOf("") }
-    var category by remember { mutableStateOf("") }
-    val selectedDays = remember { mutableStateListOf<DayType>() }
-    val selectedMoods = remember { mutableStateListOf<Mood>() }
-
-    Card(
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF161C24)),
-        shape = RoundedCornerShape(28.dp)
-    ) {
-        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Add Watch", color = Color.White, fontWeight = FontWeight.SemiBold)
-
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                label = { Text("Watch name") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words)
-            )
-
-            OutlinedTextField(
-                value = category,
-                onValueChange = { category = it },
-                label = { Text("Style or category") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words)
-            )
-
-            Text("Best for", color = Color(0xFFB9C3D1))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                DayType.entries.forEach { day ->
-                    FilterChip(
-                        selected = selectedDays.contains(day),
-                        onClick = {
-                            if (selectedDays.contains(day)) selectedDays.remove(day) else selectedDays.add(day)
-                        },
-                        label = { Text(day.label) }
-                    )
-                }
-            }
-
-            Text("Mood fit", color = Color(0xFFB9C3D1))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Mood.entries.forEach { mood ->
-                    FilterChip(
-                        selected = selectedMoods.contains(mood),
-                        onClick = {
-                            if (selectedMoods.contains(mood)) selectedMoods.remove(mood) else selectedMoods.add(mood)
-                        },
-                        label = { Text(mood.label) }
-                    )
-                }
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(
-                    onClick = {
-                        if (name.isNotBlank()) {
-                            onAdd(
-                                WatchItem(
-                                    name = name.trim(),
-                                    category = category.trim().ifBlank { "General" },
-                                    suitableDays = if (selectedDays.isEmpty()) DayType.entries.toSet() else selectedDays.toSet(),
-                                    moods = if (selectedMoods.isEmpty()) Mood.entries.toSet() else selectedMoods.toSet()
-                                )
-                            )
-                            name = ""
-                            category = ""
-                            selectedDays.clear()
-                            selectedMoods.clear()
+                        val recentIds = history.toSet()
+                        val notRecent = eligible.filterNot { it.id in recentIds }
+                        val pool = if (notRecent.isNotEmpty()) notRecent else eligible
+                        if (pool.isNotEmpty()) {
+                            val picked = pool.random()
+                            selectedWatchId = picked.id
+                            selectionReason = buildReason(picked, selectedDay, selectedMood, picked.id in recentIds)
+                        } else {
+                            selectedWatchId = null
+                            selectionReason = "No watch matches the current filters."
                         }
                     },
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFFD0A94C),
-                        contentColor = Color(0xFF111317)
+                    onLogWear = {
+                        selectedWatch?.let { watch ->
+                            val today = LocalDate.now().format(formatter)
+                            replaceWatch(
+                                watches,
+                                watch.copy(
+                                    wearCount = watch.wearCount + 1,
+                                    lastWorn = today
+                                )
+                            )
+                            history.remove(watch.id)
+                            history.add(0, watch.id)
+                            while (history.size > 8) history.removeAt(history.lastIndex)
+                            selectionReason = "Logged today’s wear for ${watch.name}."
+                        }
+                    },
+                    onEditSelected = {
+                        selectedWatch?.let { watch ->
+                            populateEditor(
+                                watch = watch,
+                                setName = { editorName = it },
+                                days = editorDays,
+                                moods = editorMoods,
+                                setImageUri = { editorImageUri = it },
+                                setEditingWatchId = { editingWatchId = it }
+                            )
+                            currentScreen = Screen.COLLECTION
+                        }
+                    }
+                )
+
+                Screen.COLLECTION -> CollectionScreen(
+                    watches = watches,
+                    history = history,
+                    editorName = editorName,
+                    editorDays = editorDays,
+                    editorMoods = editorMoods,
+                    editorImageUri = editorImageUri,
+                    editingWatchId = editingWatchId,
+                    onNameChanged = { editorName = it },
+                    onToggleDay = { value -> toggleSelection(editorDays, value) },
+                    onToggleMood = { value -> toggleSelection(editorMoods, value) },
+                    onPickImage = { documentLauncher.launch(arrayOf("image/*")) },
+                    onClearImage = { editorImageUri = null },
+                    onSaveWatch = {
+                        val trimmed = editorName.trim()
+                        if (trimmed.isNotEmpty()) {
+                            val existing = watches.firstOrNull { it.id == editingWatchId }
+                            val updated = WatchItem(
+                                id = existing?.id ?: UUID.randomUUID().toString(),
+                                name = trimmed,
+                                dayTags = editorDays.toList(),
+                                moodTags = editorMoods.toList(),
+                                imageUri = editorImageUri,
+                                wearCount = existing?.wearCount ?: 0,
+                                lastWorn = existing?.lastWorn
+                            )
+                            if (existing == null) watches.add(updated) else replaceWatch(watches, updated)
+                            resetEditor(
+                                setName = { editorName = it },
+                                days = editorDays,
+                                moods = editorMoods,
+                                setImageUri = { editorImageUri = it },
+                                setEditingWatchId = { editingWatchId = it }
+                            )
+                        }
+                    },
+                    onEditWatch = { watch ->
+                        populateEditor(
+                            watch = watch,
+                            setName = { editorName = it },
+                            days = editorDays,
+                            moods = editorMoods,
+                            setImageUri = { editorImageUri = it },
+                            setEditingWatchId = { editingWatchId = it }
+                        )
+                    },
+                    onCancelEdit = {
+                        resetEditor(
+                            setName = { editorName = it },
+                            days = editorDays,
+                            moods = editorMoods,
+                            setImageUri = { editorImageUri = it },
+                            setEditingWatchId = { editingWatchId = it }
+                        )
+                    },
+                    onRemoveWatch = { watch ->
+                        watches.remove(watch)
+                        history.remove(watch.id)
+                        if (selectedWatchId == watch.id) {
+                            selectedWatchId = null
+                            selectionReason = "Selected watch was removed from the collection."
+                        }
+                    },
+                    onLogWear = { watch ->
+                        val today = LocalDate.now().format(formatter)
+                        replaceWatch(watches, watch.copy(wearCount = watch.wearCount + 1, lastWorn = today))
+                        history.remove(watch.id)
+                        history.add(0, watch.id)
+                        while (history.size > 8) history.removeAt(history.lastIndex)
+                    },
+                    onResetDefaults = {
+                        watches.clear()
+                        watches.addAll(defaultWatches())
+                        history.clear()
+                        selectedWatchId = null
+                        selectionReason = "Collection reset to defaults."
+                        resetEditor(
+                            setName = { editorName = it },
+                            days = editorDays,
+                            moods = editorMoods,
+                            setImageUri = { editorImageUri = it },
+                            setEditingWatchId = { editingWatchId = it }
+                        )
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeScreen(
+    watches: List<WatchItem>,
+    history: List<String>,
+    selectedDay: String,
+    selectedMood: String,
+    selectedWatch: WatchItem?,
+    selectionReason: String,
+    onDaySelected: (String) -> Unit,
+    onMoodSelected: (String) -> Unit,
+    onRandomise: () -> Unit,
+    onLogWear: () -> Unit,
+    onEditSelected: () -> Unit
+) {
+    val insights = remember(watches) { buildInsights(watches) }
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp),
+        contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item {
+            HeroCard(
+                selectedWatch = selectedWatch,
+                reason = selectionReason,
+                onRandomise = onRandomise,
+                onLogWear = onLogWear,
+                onEdit = onEditSelected
+            )
+        }
+
+        item {
+            FilterStrip(
+                title = "Day Profile",
+                options = DAY_OPTIONS,
+                selected = selectedDay,
+                onSelected = onDaySelected
+            )
+        }
+
+        item {
+            FilterStrip(
+                title = "Mood",
+                options = MOOD_OPTIONS,
+                selected = selectedMood,
+                onSelected = onMoodSelected
+            )
+        }
+
+        item {
+            InsightsCard(insights, watches.size)
+        }
+
+        if (history.isNotEmpty()) {
+            item {
+                PremiumCard {
+                    Text("Recent Wear", style = MaterialTheme.typography.titleLarge)
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = history.mapNotNull { id -> watches.firstOrNull { it.id == id }?.name }.joinToString(" • "),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Add")
-                }
-                TextButton(onClick = onReset, modifier = Modifier.weight(1f)) {
-                    Text("Reset Default Set")
                 }
             }
         }
@@ -535,288 +410,525 @@ private fun AddWatchSection(onAdd: (WatchItem) -> Unit, onReset: () -> Unit) {
 }
 
 @Composable
-private fun EmptyCollectionCard() {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF161C24)),
-        shape = RoundedCornerShape(20.dp)
+private fun CollectionScreen(
+    watches: List<WatchItem>,
+    history: List<String>,
+    editorName: String,
+    editorDays: List<String>,
+    editorMoods: List<String>,
+    editorImageUri: String?,
+    editingWatchId: String?,
+    onNameChanged: (String) -> Unit,
+    onToggleDay: (String) -> Unit,
+    onToggleMood: (String) -> Unit,
+    onPickImage: () -> Unit,
+    onClearImage: () -> Unit,
+    onSaveWatch: () -> Unit,
+    onEditWatch: (WatchItem) -> Unit,
+    onCancelEdit: () -> Unit,
+    onRemoveWatch: (WatchItem) -> Unit,
+    onLogWear: (WatchItem) -> Unit,
+    onResetDefaults: () -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp),
+        contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Row(modifier = Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.Checkroom, contentDescription = null, tint = Color(0xFFD0A94C))
-            Spacer(Modifier.width(10.dp))
-            Text("No watches loaded. Reset the default set or add your own.", color = Color.White)
+        item {
+            PremiumCard {
+                Text(
+                    text = if (editingWatchId == null) "Add to My Collection" else "Edit Watch",
+                    style = MaterialTheme.typography.headlineSmall
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Build a more useful rotation by tagging each piece to the days and moods where it actually fits.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(14.dp))
+                OutlinedTextField(
+                    value = editorName,
+                    onValueChange = onNameChanged,
+                    label = { Text("Watch name") },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp)
+                )
+                Spacer(Modifier.height(12.dp))
+                FilterMultiSelect(
+                    title = "Suitable for day",
+                    options = DAY_OPTIONS.filterNot { it == "Any" },
+                    selectedItems = editorDays,
+                    onToggle = onToggleDay
+                )
+                Spacer(Modifier.height(12.dp))
+                FilterMultiSelect(
+                    title = "Suitable for mood",
+                    options = MOOD_OPTIONS.filterNot { it == "Any" },
+                    selectedItems = editorMoods,
+                    onToggle = onToggleMood
+                )
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    FilledTonalButton(onClick = onPickImage, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Outlined.Image, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (editorImageUri == null) "Add Image" else "Change Image")
+                    }
+                }
+                if (editorImageUri != null) {
+                    Spacer(Modifier.height(12.dp))
+                    WatchImagePreview(imageUri = editorImageUri, height = 160.dp)
+                    TextButton(onClick = onClearImage) { Text("Remove image") }
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(onClick = onSaveWatch, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Outlined.Watch, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (editingWatchId == null) "Save Watch" else "Update Watch")
+                    }
+                }
+                if (editingWatchId != null) {
+                    TextButton(onClick = onCancelEdit) { Text("Cancel edit") }
+                }
+                OutlinedButton(onClick = onResetDefaults, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Outlined.Refresh, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Reset Defaults")
+                }
+            }
+        }
+
+        item {
+            Text("Current Collection", style = MaterialTheme.typography.titleLarge)
+        }
+
+        items(watches, key = { it.id }) { watch ->
+            WatchCollectionCard(
+                watch = watch,
+                wornRecently = watch.id in history,
+                onEdit = { onEditWatch(watch) },
+                onRemove = { onRemoveWatch(watch) },
+                onLogWear = { onLogWear(watch) }
+            )
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun WatchRow(watch: WatchItem, lastWornRank: Int, onRemove: () -> Unit) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF11161D)),
-        shape = RoundedCornerShape(22.dp)
+private fun HeroCard(
+    selectedWatch: WatchItem?,
+    reason: String,
+    onRandomise: () -> Unit,
+    onLogWear: () -> Unit,
+    onEdit: () -> Unit
+) {
+    val shape = RoundedCornerShape(28.dp)
+    ElevatedCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), shape),
+        shape = shape,
+        colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    brush = Brush.verticalGradient(
+                        listOf(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.surface)
+                    )
+                )
+                .padding(18.dp)
+        ) {
+            Text("Today’s Pick", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.height(10.dp))
+            if (selectedWatch?.imageUri != null) {
+                WatchImagePreview(selectedWatch.imageUri, height = 200.dp)
+                Spacer(Modifier.height(14.dp))
+            }
+            Text(
+                text = selectedWatch?.name ?: "No watch selected yet",
+                style = MaterialTheme.typography.headlineMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = reason,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (selectedWatch != null) {
+                Spacer(Modifier.height(12.dp))
+                StatPills(selectedWatch)
+            }
+            Spacer(Modifier.height(16.dp))
+            Button(onClick = onRandomise, modifier = Modifier.fillMaxWidth()) {
+                Text("Randomise Today’s Watch")
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(onClick = onLogWear, modifier = Modifier.fillMaxWidth()) {
+                    Text("Log Today’s Wear")
+                }
+            }
+            TextButton(onClick = onEdit, modifier = Modifier.align(Alignment.End)) {
+                Icon(Icons.Outlined.Edit, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text("Edit selected")
+            }
+        }
+    }
+}
+
+@Composable
+private fun InsightsCard(insights: RotationInsights, totalWatches: Int) {
+    PremiumCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.AutoGraph, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.width(8.dp))
+            Text("Wear Insights", style = MaterialTheme.typography.titleLarge)
+        }
+        Spacer(Modifier.height(12.dp))
+        InsightRow("Collection size", "$totalWatches watches")
+        InsightRow("Total wears logged", insights.totalWears.toString())
+        InsightRow("Most worn", insights.mostWorn)
+        InsightRow("Most neglected", insights.mostNeglected)
+        InsightRow("Average wears per watch", "%.1f".format(insights.averageWears))
+    }
+}
+
+@Composable
+private fun WatchCollectionCard(
+    watch: WatchItem,
+    wornRecently: Boolean,
+    onEdit: () -> Unit,
+    onRemove: () -> Unit,
+    onLogWear: () -> Unit
+) {
+    PremiumCard {
+        if (watch.imageUri != null) {
+            WatchImagePreview(imageUri = watch.imageUri, height = 170.dp)
+            Spacer(Modifier.height(12.dp))
+        }
+        Text(watch.name, style = MaterialTheme.typography.titleLarge)
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "Day: ${watch.dayTags.ifEmpty { listOf("Any") }.joinToString()}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            "Mood: ${watch.moodTags.ifEmpty { listOf("Any") }.joinToString()}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(8.dp))
+        StatPills(watch)
+        if (wornRecently) {
+            Spacer(Modifier.height(8.dp))
+            Text("Recently worn", color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.labelLarge)
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = onEdit, modifier = Modifier.fillMaxWidth()) {
+                Text("Edit")
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = onLogWear, modifier = Modifier.fillMaxWidth()) {
+                Text("Log wear")
+            }
+        }
+        TextButton(onClick = onRemove) { Text("Remove") }
+    }
+}
+
+@Composable
+private fun PremiumCard(content: @Composable ColumnScope.() -> Unit) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f), RoundedCornerShape(24.dp)),
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+    ) {
+        Column(modifier = Modifier.padding(16.dp), content = content)
+    }
+}
+
+@Composable
+private fun FilterStrip(
+    title: String,
+    options: List<String>,
+    selected: String,
+    onSelected: (String) -> Unit
+) {
+    PremiumCard {
+        Text(title, style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(10.dp))
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .background(Color(0xFF26303C), CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Default.Watch, contentDescription = null, tint = Color(0xFFD0A94C))
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(watch.name, color = Color.White, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(4.dp))
-                Text(watch.category, color = Color(0xFFB5C0CF), style = MaterialTheme.typography.bodySmall)
-                Spacer(Modifier.height(6.dp))
-                if (lastWornRank >= 0) {
-                    Text(
-                        when (lastWornRank) {
-                            0 -> "Last worn: most recent"
-                            1 -> "Last worn: 2 picks ago"
-                            else -> "Last worn: ${lastWornRank + 1} picks ago"
-                        },
-                        color = Color(0xFFD0A94C),
-                        style = MaterialTheme.typography.labelMedium
+            options.forEach { option ->
+                FilterChip(
+                    selected = option == selected,
+                    onClick = { onSelected(option) },
+                    label = { Text(option) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary
                     )
-                    Spacer(Modifier.height(6.dp))
-                }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    watch.suitableDays.take(2).forEach { day ->
-                        AssistChip(onClick = {}, label = { Text(day.label) })
-                    }
-                    watch.moods.take(2).forEach { mood ->
-                        AssistChip(onClick = {}, label = { Text(mood.label) })
-                    }
-                }
-            }
-            IconButton(onClick = onRemove) {
-                Icon(Icons.Default.Delete, contentDescription = "Remove", tint = Color(0xFFE59A9A))
+                )
             }
         }
     }
 }
 
-private fun buildReason(watch: WatchItem, dayType: DayType?, mood: Mood?, isRecentPick: Boolean): String {
-    return when {
-        !isRecentPick && dayType == DayType.OFFICE && mood == Mood.PROFESSIONAL -> "Clean, sharp and not recently worn."
-        !isRecentPick && dayType == DayType.OFFICE && mood == Mood.IMPACT -> "Strong presence for a visible office day."
-        !isRecentPick && dayType == DayType.WFH && mood == Mood.PRODUCTIVE -> "Practical, comfortable and fresh in the rotation."
-        !isRecentPick && dayType == DayType.WEEKEND && mood == Mood.RELAXED -> "Easy weekend wear that keeps the rotation moving."
-        !isRecentPick && dayType == DayType.SOCIAL && mood == Mood.IMPACT -> "Best fit for making an impression tonight."
-        mood == Mood.RESERVED -> "Quiet choice with proper collector credibility."
-        mood == Mood.PROFESSIONAL -> "Professional enough without turning bland."
-        mood == Mood.PRODUCTIVE -> "Functional energy suits the day well."
-        mood == Mood.RELAXED -> "Low effort, right tone."
-        mood == Mood.IMPACT -> "Confident pick with real wrist presence."
-        dayType == DayType.WFH -> "Useful, comfortable and easy to live with."
-        dayType == DayType.WEEKEND -> "Natural weekend reach with no fuss."
-        dayType == DayType.SOCIAL -> "This fits a social setting naturally."
-        isRecentPick -> "Still fits today, even though it was worn recently."
-        else -> when (watch.category.lowercase()) {
-            "heritage titanium" -> "Heritage feel with understated class."
-            "tool watch" -> "Tough, useful and never out of place."
-            "full metal square" -> "Crisp and versatile with clean lines."
-            else -> "It suits the tone of today."
-        }
-    }
-}
-
-private object WatchStorage {
-    fun load(context: Context): List<WatchItem> {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val raw = prefs.getString(KEY_WATCHES, null) ?: return defaultCollection()
-        return runCatching {
-            val array = JSONArray(raw)
-            buildList {
-                for (i in 0 until array.length()) {
-                    val obj = array.getJSONObject(i)
-                    add(
-                        WatchItem(
-                            name = obj.getString("name"),
-                            category = obj.optString("category", "General"),
-                            suitableDays = decodeDays(obj.optJSONArray("days")),
-                            moods = decodeMoods(obj.optJSONArray("moods"))
-                        )
+@Composable
+private fun FilterMultiSelect(
+    title: String,
+    options: List<String>,
+    selectedItems: List<String>,
+    onToggle: (String) -> Unit
+) {
+    Column {
+        Text(title, style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            options.forEach { option ->
+                FilterChip(
+                    selected = option in selectedItems,
+                    onClick = { onToggle(option) },
+                    label = { Text(option) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary
                     )
-                }
+                )
             }
-        }.getOrElse { defaultCollection() }
-    }
-
-    fun save(context: Context, watches: List<WatchItem>) {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val array = JSONArray()
-        watches.forEach { watch ->
-            val obj = JSONObject().apply {
-                put("name", watch.name)
-                put("category", watch.category)
-                put("days", JSONArray(watch.suitableDays.map { it.name }))
-                put("moods", JSONArray(watch.moods.map { it.name }))
-            }
-            array.put(obj)
         }
-        prefs.edit().putString(KEY_WATCHES, array.toString()).apply()
-    }
-
-    fun loadHistory(context: Context): List<String> {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val raw = prefs.getString(KEY_HISTORY, null) ?: return emptyList()
-        return runCatching {
-            val array = JSONArray(raw)
-            List(array.length()) { idx -> array.getString(idx) }
-        }.getOrElse { emptyList() }
-    }
-
-    fun saveHistory(context: Context, history: List<String>) {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        prefs.edit().putString(KEY_HISTORY, JSONArray(history).toString()).apply()
-    }
-
-    private fun decodeDays(array: JSONArray?): Set<DayType> {
-        if (array == null || array.length() == 0) return DayType.entries.toSet()
-        return buildSet {
-            for (i in 0 until array.length()) {
-                runCatching { DayType.valueOf(array.getString(i)) }.getOrNull()?.let { add(it) }
-            }
-        }.ifEmpty { DayType.entries.toSet() }
-    }
-
-    private fun decodeMoods(array: JSONArray?): Set<Mood> {
-        if (array == null || array.length() == 0) return Mood.entries.toSet()
-        return buildSet {
-            for (i in 0 until array.length()) {
-                runCatching { Mood.valueOf(array.getString(i)) }.getOrNull()?.let { add(it) }
-            }
-        }.ifEmpty { Mood.entries.toSet() }
     }
 }
 
-private fun defaultCollection(): List<WatchItem> = listOf(
-    WatchItem(
-        name = "DW-6900X-8C2V Extreme",
-        category = "Heritage Digital",
-        suitableDays = setOf(DayType.WEEKEND, DayType.SOCIAL),
-        moods = setOf(Mood.RELAXED, Mood.IMPACT)
-    ),
-    WatchItem(
-        name = "DW-6900 Paracord",
-        category = "Custom Utility",
-        suitableDays = setOf(DayType.WFH, DayType.WEEKEND, DayType.SOCIAL),
-        moods = setOf(Mood.PRODUCTIVE, Mood.RELAXED)
-    ),
-    WatchItem(
-        name = "GX-56MF-1 King",
-        category = "Oversized Tool Watch",
-        suitableDays = setOf(DayType.WFH, DayType.WEEKEND),
-        moods = setOf(Mood.PRODUCTIVE, Mood.IMPACT)
-    ),
-    WatchItem(
-        name = "GW-M5610U Metal",
-        category = "Full Metal Square",
-        suitableDays = setOf(DayType.OFFICE, DayType.WFH),
-        moods = setOf(Mood.PROFESSIONAL, Mood.PRODUCTIVE, Mood.RESERVED)
-    ),
-    WatchItem(
-        name = "MTG-1500-9AJF",
-        category = "Premium Ana-Digi",
-        suitableDays = setOf(DayType.OFFICE, DayType.SOCIAL),
-        moods = setOf(Mood.PROFESSIONAL, Mood.IMPACT)
-    ),
-    WatchItem(
-        name = "MRG-1",
-        category = "Heritage Titanium",
-        suitableDays = setOf(DayType.OFFICE, DayType.SOCIAL),
-        moods = setOf(Mood.PROFESSIONAL, Mood.RESERVED)
-    ),
-    WatchItem(
-        name = "MRG-100",
-        category = "Heritage Titanium",
-        suitableDays = setOf(DayType.OFFICE, DayType.SOCIAL),
-        moods = setOf(Mood.PROFESSIONAL, Mood.RESERVED)
-    ),
-    WatchItem(
-        name = "GW-9400 Rangeman",
-        category = "Tool Watch",
-        suitableDays = setOf(DayType.WFH, DayType.WEEKEND),
-        moods = setOf(Mood.PRODUCTIVE, Mood.IMPACT)
-    ),
-    WatchItem(
-        name = "GWG-1000 Mudmaster",
-        category = "Master of G",
-        suitableDays = setOf(DayType.WEEKEND, DayType.SOCIAL),
-        moods = setOf(Mood.IMPACT, Mood.PRODUCTIVE)
-    ),
-    WatchItem(
-        name = "GWF-1000 Frogman",
-        category = "Master of G",
-        suitableDays = setOf(DayType.WEEKEND, DayType.SOCIAL),
-        moods = setOf(Mood.IMPACT, Mood.RELAXED)
-    ),
-    WatchItem(
-        name = "DW-8200 Frogman",
-        category = "Vintage Tool",
-        suitableDays = setOf(DayType.WEEKEND, DayType.SOCIAL),
-        moods = setOf(Mood.RELAXED, Mood.IMPACT)
-    ),
-    WatchItem(
-        name = "GW-8900A",
-        category = "Sport Digital",
-        suitableDays = setOf(DayType.WFH, DayType.WEEKEND),
-        moods = setOf(Mood.PRODUCTIVE, Mood.RELAXED)
-    ),
-    WatchItem(
-        name = "GA-2100B Casioak Steel Mod",
-        category = "Modern Design",
-        suitableDays = setOf(DayType.OFFICE, DayType.SOCIAL),
-        moods = setOf(Mood.PROFESSIONAL, Mood.IMPACT)
-    ),
-    WatchItem(
-        name = "GW-M5610U Resin Negative",
-        category = "Stealth Digital",
-        suitableDays = setOf(DayType.WFH, DayType.WEEKEND),
-        moods = setOf(Mood.RESERVED, Mood.PRODUCTIVE)
-    ),
-    WatchItem(
-        name = "GR-B200 Gravitymaster",
-        category = "Aviation Tool",
-        suitableDays = setOf(DayType.WFH, DayType.SOCIAL),
-        moods = setOf(Mood.PRODUCTIVE, Mood.IMPACT)
-    ),
-    WatchItem(
-        name = "GBD-800 Green Grey",
-        category = "Step Tracker",
-        suitableDays = setOf(DayType.WFH, DayType.WEEKEND),
-        moods = setOf(Mood.PRODUCTIVE, Mood.RELAXED)
-    ),
-    WatchItem(
-        name = "GBD-200UU-9ER",
-        category = "Modern Utility",
-        suitableDays = setOf(DayType.WFH, DayType.WEEKEND),
-        moods = setOf(Mood.PRODUCTIVE, Mood.RELAXED)
-    ),
-    WatchItem(
-        name = "GW-9500MEC-1 Mudman",
-        category = "Master of G",
-        suitableDays = setOf(DayType.WFH, DayType.WEEKEND),
-        moods = setOf(Mood.PRODUCTIVE, Mood.IMPACT)
-    ),
-    WatchItem(
-        name = "G-9000 Mudman",
-        category = "Tool Watch",
-        suitableDays = setOf(DayType.WEEKEND, DayType.WFH),
-        moods = setOf(Mood.PRODUCTIVE, Mood.RELAXED)
-    ),
-    WatchItem(
-        name = "GMW-B5000BD-1ER",
-        category = "Full Metal Square",
-        suitableDays = setOf(DayType.OFFICE, DayType.SOCIAL),
-        moods = setOf(Mood.PROFESSIONAL, Mood.RESERVED, Mood.IMPACT)
+@Composable
+private fun WatchImagePreview(imageUri: String, height: androidx.compose.ui.unit.Dp) {
+    AsyncImage(
+        model = imageUri,
+        contentDescription = null,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(height)
+            .clip(RoundedCornerShape(20.dp))
+            .background(MaterialTheme.colorScheme.surface),
+        contentScale = ContentScale.Crop
     )
+}
+
+@Composable
+private fun StatPills(watch: WatchItem) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+        InsightPill("Wears ${watch.wearCount}")
+        InsightPill(lastWornLabel(watch.lastWorn))
+    }
+}
+
+@Composable
+private fun InsightPill(text: String) {
+    Box(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surface)
+            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), CircleShape)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+    ) {
+        Text(text, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+@Composable
+private fun InsightRow(label: String, value: String) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+    }
+    Spacer(Modifier.height(8.dp))
+}
+
+data class RotationInsights(
+    val totalWears: Int,
+    val averageWears: Double,
+    val mostWorn: String,
+    val mostNeglected: String
 )
+
+private fun buildInsights(watches: List<WatchItem>): RotationInsights {
+    if (watches.isEmpty()) return RotationInsights(0, 0.0, "No data", "No data")
+    val total = watches.sumOf { it.wearCount }
+    val mostWorn = watches.maxByOrNull { it.wearCount }
+    val mostNeglected = watches.minByOrNull {
+        if (it.lastWorn == null) Long.MIN_VALUE else daysSince(it.lastWorn).toLong().unaryMinus()
+    }
+    val neglected = watches.sortedWith(compareBy<WatchItem> { it.lastWorn != null }.thenBy { it.lastWorn ?: "" }).firstOrNull()
+    return RotationInsights(
+        totalWears = total,
+        averageWears = if (watches.isNotEmpty()) total.toDouble() / watches.size else 0.0,
+        mostWorn = mostWorn?.let { "${it.name} (${it.wearCount})" } ?: "No data",
+        mostNeglected = neglected?.let { "${it.name} (${lastWornLabel(it.lastWorn)})" } ?: "No data"
+    )
+}
+
+private fun buildReason(watch: WatchItem, day: String, mood: String, recentlyWorn: Boolean): String {
+    val parts = mutableListOf<String>()
+    if (day != "Any") parts.add("fits an $day")
+    if (mood != "Any") parts.add("leans $mood")
+    if (!recentlyWorn) parts.add("keeps the rotation fresh")
+    if (watch.wearCount == 0) parts.add("hasn’t had a first wear logged yet")
+    if (parts.isEmpty()) parts.add("feels like the right all-round pick today")
+    return parts.joinToString(", ").replaceFirstChar { it.uppercase() } + "."
+}
+
+private fun lastWornLabel(lastWorn: String?): String {
+    if (lastWorn == null) return "Never logged"
+    val days = daysSince(lastWorn)
+    return when {
+        days <= 0 -> "Worn today"
+        days == 1L -> "Worn 1 day ago"
+        else -> "Worn $days days ago"
+    }
+}
+
+private fun daysSince(lastWorn: String): Long {
+    return try {
+        ChronoUnit.DAYS.between(LocalDate.parse(lastWorn, formatter), LocalDate.now())
+    } catch (_: Exception) {
+        0L
+    }
+}
+
+private fun matchesDay(watch: WatchItem, day: String): Boolean = day == "Any" || watch.dayTags.isEmpty() || day in watch.dayTags
+private fun matchesMood(watch: WatchItem, mood: String): Boolean = mood == "Any" || watch.moodTags.isEmpty() || mood in watch.moodTags
+
+private fun toggleSelection(target: MutableList<String>, value: String) {
+    if (value in target) target.remove(value) else target.add(value)
+}
+
+private fun replaceWatch(watches: MutableList<WatchItem>, updated: WatchItem) {
+    val index = watches.indexOfFirst { it.id == updated.id }
+    if (index >= 0) watches[index] = updated
+}
+
+private fun populateEditor(
+    watch: WatchItem,
+    setName: (String) -> Unit,
+    days: MutableList<String>,
+    moods: MutableList<String>,
+    setImageUri: (String?) -> Unit,
+    setEditingWatchId: (String?) -> Unit
+) {
+    setName(watch.name)
+    days.clear(); days.addAll(watch.dayTags)
+    moods.clear(); moods.addAll(watch.moodTags)
+    setImageUri(watch.imageUri)
+    setEditingWatchId(watch.id)
+}
+
+private fun resetEditor(
+    setName: (String) -> Unit,
+    days: MutableList<String>,
+    moods: MutableList<String>,
+    setImageUri: (String?) -> Unit,
+    setEditingWatchId: (String?) -> Unit
+) {
+    setName("")
+    days.clear()
+    moods.clear()
+    setImageUri(null)
+    setEditingWatchId(null)
+}
+
+private fun defaultWatches(): List<WatchItem> = listOf(
+    WatchItem(UUID.randomUUID().toString(), "MRG-1", listOf("Office Day", "Social"), listOf("Professional", "Reserved", "Making an Impact")),
+    WatchItem(UUID.randomUUID().toString(), "MRG-100", listOf("Office Day", "Social"), listOf("Professional", "Reserved")),
+    WatchItem(UUID.randomUUID().toString(), "MTG-1500", listOf("Office Day", "Social"), listOf("Professional", "Making an Impact")),
+    WatchItem(UUID.randomUUID().toString(), "GW-9400 Rangeman", listOf("WFH", "Weekend"), listOf("Productive", "Relaxed")),
+    WatchItem(UUID.randomUUID().toString(), "GWG-1000 Mudmaster", listOf("Weekend", "Social"), listOf("Making an Impact", "Productive")),
+    WatchItem(UUID.randomUUID().toString(), "GX-56 King", listOf("Weekend", "WFH"), listOf("Making an Impact", "Relaxed")),
+    WatchItem(UUID.randomUUID().toString(), "DW-6900X", listOf("Weekend", "Social"), listOf("Relaxed", "Making an Impact")),
+    WatchItem(UUID.randomUUID().toString(), "GA-2100 Casioak", listOf("Office Day", "Social"), listOf("Professional", "Relaxed"))
+)
+
+private fun loadWatches(prefs: SharedPreferences): List<WatchItem> {
+    val raw = prefs.getString(KEY_WATCHES, null) ?: return defaultWatches()
+    return try {
+        val array = JSONArray(raw)
+        buildList {
+            for (i in 0 until array.length()) {
+                val obj = array.getJSONObject(i)
+                add(
+                    WatchItem(
+                        id = obj.optString("id").ifBlank { UUID.randomUUID().toString() },
+                        name = obj.getString("name"),
+                        dayTags = jsonArrayToStringList(obj.optJSONArray("dayTags") ?: JSONArray()),
+                        moodTags = jsonArrayToStringList(obj.optJSONArray("moodTags") ?: JSONArray()),
+                        imageUri = obj.optString("imageUri").ifBlank { null },
+                        wearCount = obj.optInt("wearCount", 0),
+                        lastWorn = obj.optString("lastWorn").ifBlank { null }
+                    )
+                )
+            }
+        }
+    } catch (_: Exception) {
+        defaultWatches()
+    }
+}
+
+private fun saveWatches(prefs: SharedPreferences, watches: List<WatchItem>) {
+    val array = JSONArray()
+    watches.forEach { watch ->
+        val obj = JSONObject().apply {
+            put("id", watch.id)
+            put("name", watch.name)
+            put("dayTags", JSONArray(watch.dayTags))
+            put("moodTags", JSONArray(watch.moodTags))
+            put("imageUri", watch.imageUri ?: "")
+            put("wearCount", watch.wearCount)
+            put("lastWorn", watch.lastWorn ?: "")
+        }
+        array.put(obj)
+    }
+    prefs.edit().putString(KEY_WATCHES, array.toString()).apply()
+}
+
+private fun loadHistory(prefs: SharedPreferences): List<String> {
+    val raw = prefs.getString(KEY_HISTORY, null) ?: return emptyList()
+    return try {
+        val array = JSONArray(raw)
+        buildList {
+            for (i in 0 until array.length()) add(array.getString(i))
+        }
+    } catch (_: Exception) {
+        emptyList()
+    }
+}
+
+private fun saveHistory(prefs: SharedPreferences, history: List<String>) {
+    prefs.edit().putString(KEY_HISTORY, JSONArray(history).toString()).apply()
+}
+
+private fun jsonArrayToStringList(array: JSONArray): List<String> = buildList {
+    for (i in 0 until array.length()) add(array.getString(i))
+}

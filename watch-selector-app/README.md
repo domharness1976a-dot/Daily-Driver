@@ -1,29 +1,19 @@
-# Watch Selector Android App
+# Watch Rotation Android App
 
-Native Android app in Kotlin and Jetpack Compose.
+Premium Android watch rotation app project with:
+- premium dark collector theme and custom adaptive launcher icon
+- Home and My Collection navigation
+- add, edit and remove watches
+- attach gallery images to each watch
+- day and mood filters
+- recent wear history capped at 8
+- wear logging, most-worn and neglected-watch insights
+- local on-device storage
 
-## Included in this version
-- Preloaded with Dom's current watch collection
-- Add and remove watches locally on device
-- Day filters: Office Day, WFH, Weekend, Social
-- Mood filters: Professional, Productive, Relaxed, Reserved, Making an Impact
-- One-line watch reason for the daily pick
-- Premium dark watch-led UI
-- Rotation memory that tries not to repeat recently worn watches
-- Reset button to restore the default collection
-- GitHub Actions workflow to build an APK from your phone
+## Build
+Use Android Studio or the included GitHub Actions workflow to build the APK.
 
-## Best phone-only build route
-Use the included GitHub Actions workflow.
-Full steps are in `PHONE_BUILD_GUIDE.md`.
-
-## Important limitation
-The ChatGPT container could not generate a signed installable APK directly because the Android SDK and signing toolchain are not available here.
-
-## Local PC build
-1. Open the `watch-selector-app` folder in Android Studio
-2. Let Gradle sync finish
-3. Build the app or create an APK from the Build menu
-
-## Release and signing
-See `APK_SIGNING_GUIDE.md`.
+## Notes
+- watch images are selected from local storage using the system picker
+- image URIs and collection data are stored locally on the device
+- release publishing still requires a signed release bundle / AAB
